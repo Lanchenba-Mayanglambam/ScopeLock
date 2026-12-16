@@ -1,5 +1,8 @@
 # ScopeLock
 
+[![npm version](https://img.shields.io/npm/v/scopelock-mcp)](https://www.npmjs.com/package/scopelock-mcp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 > Ground vague coding prompts in your repository, ask only the necessary clarifying questions, and compile a strict `# Intent Contract` before AI agents touch your code.
 
 ---
@@ -16,26 +19,25 @@
 
 ---
 
-## Quick Start (Local Install)
+## Quick Start
 
 **Prerequisite:** **Node.js 18+** and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
-```bash
-git clone https://github.com/Lanchenba-Mayanglambam/ScopeLock.git
-cd ScopeLock
-npm install
-npm run build
-npm link
-```
-
-Configure your Gemini API key:
+### Global Install (Recommended)
 
 ```bash
-cp .env.example .env
-# Edit .env and set GEMINI_API_KEY=your_gemini_api_key_here
+npm install -g scopelock-mcp
+scopelock --help
+scopelock init
 ```
 
-Or export it in your shell:
+### One-Off Run (Without Installing)
+
+```bash
+npx -p scopelock-mcp scopelock --help
+```
+
+Set your Gemini API key in your shell (or in a local `.env` file):
 
 ```bash
 export GEMINI_API_KEY="your_gemini_api_key_here"
@@ -53,7 +55,8 @@ Add `scopelock` to your Antigravity `mcp_config.json`:
 {
   "mcpServers": {
     "scopelock": {
-      "command": "scopelock-mcp",
+      "command": "npx",
+      "args": ["-y", "scopelock-mcp"],
       "env": {
         "GEMINI_API_KEY": "your_gemini_api_key_here"
       }
@@ -62,18 +65,18 @@ Add `scopelock` to your Antigravity `mcp_config.json`:
 }
 ```
 
-> If you did not run `npm link`, set `"command": "node"` and `"args": ["/absolute/path/to/ScopeLock/dist/mcp.js"]`.
+> If you installed globally (`npm install -g scopelock-mcp`), you can set `"command": "scopelock-mcp"` directly and omit `"args"`.
 
 ### Claude Code
 
 ```bash
-claude mcp add scopelock -e GEMINI_API_KEY=your_gemini_api_key_here -- scopelock-mcp
+claude mcp add scopelock -e GEMINI_API_KEY=your_gemini_api_key_here -- npx -y scopelock-mcp
 ```
 
 ### OpenAI Codex
 
 ```bash
-codex mcp add scopelock --env GEMINI_API_KEY=your_gemini_api_key_here -- scopelock-mcp
+codex mcp add scopelock --env GEMINI_API_KEY=your_gemini_api_key_here -- npx -y scopelock-mcp
 ```
 
 > **MCP Tool Parameters:** Both `analyze_intent` and `compile_intent` accept an optional `designMode` parameter (`"auto" | "on" | "off"`, default `"auto"`). Pass `"off"` to bypass Design Director scanning, design questions, and `## Design System & Craft Spec`.

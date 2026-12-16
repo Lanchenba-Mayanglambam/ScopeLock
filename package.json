@@ -1,16 +1,38 @@
 {
-  "name": "scopelock",
+  "name": "scopelock-mcp",
   "version": "1.0.0",
   "description": "Lightweight TypeScript CLI and MCP server that compiles ambiguous coding prompts into strict IntentContract specifications.",
+  "license": "MIT",
   "type": "module",
   "main": "dist/cli.js",
   "bin": {
-    "scopelock": "./dist/cli.js",
-    "scopelock-mcp": "./dist/mcp.js"
+    "scopelock": "dist/cli.js",
+    "scopelock-mcp": "dist/mcp.js"
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lanchenba-Mayanglambam/ScopeLock.git"
+  },
+  "homepage": "https://github.com/Lanchenba-Mayanglambam/ScopeLock#readme",
+  "bugs": {
+    "url": "https://github.com/Lanchenba-Mayanglambam/ScopeLock/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "cli",
+    "ai",
+    "gemini",
+    "claude-code",
+    "codex"
   ],
   "scripts": {
     "dev:cli": "tsx src/cli.ts",
