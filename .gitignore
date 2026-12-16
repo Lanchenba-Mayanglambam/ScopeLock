@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.scopelock/
+.intent-contract.md
+.scopelock-contract.md
+.DS_Store
