@@ -17,7 +17,7 @@ import { analyzeIntent } from "./clarifier.js";
 import { CONTRACT_FILENAME, compileIntent } from "./compiler.js";
 import { loadEnv } from "./gemini.js";
 import { groundRepo } from "./grounder.js";
-import type { ClarificationResponse, IntentDecision, IntentInput } from "./schema.js";
+import type { ClarificationResponse, DesignMode, IntentDecision, IntentInput } from "./schema.js";
 
 type IdeTarget = "gemini" | "claude" | "codex" | "agents" | "all";
 type CliCommand = "analyze" | "init" | "remove";
@@ -33,17 +33,41 @@ const TARGET_FILE_MAP: Record<IdeTarget, string[]> = {
 const SCOPELOCK_START_MARKER = "<!-- scopelock:start -->";
 const SCOPELOCK_END_MARKER = "<!-- scopelock:end -->";
 
-const SCOPELOCK_WORKFLOW_BLOCK = [
-  SCOPELOCK_START_MARKER,
-  "## ScopeLock Workflow",
-  "",
-  "Before writing code for ambiguous or non-trivial requests, run the `scopelock` MCP workflow:",
-  "1. Call `analyze_intent` on the `scopelock` MCP server with `rawPrompt` and `repoPath`.",
-  "2. Resolve any returned clarifying questions with the user (or use smart defaults when instructed).",
-  `3. Call \`compile_intent\` on the \`scopelock\` MCP server to generate an IntentContract (\`${CONTRACT_FILENAME}\`) before coding.`,
-  "4. Stay strictly within the contract's `Allowed Files`, `Locked Files`, `Decisions`, and `Acceptance Criteria`.",
-  SCOPELOCK_END_MARKER,
-].join("\n");
+function buildWorkflowBlock(designMode: DesignMode): string {
+  const modeDirective =
+    designMode === "off"
+      ? [
+          '- **Design Director:** `designMode: "off"` — always pass `designMode: "off"` to `analyze_intent` and `compile_intent` so this project never triggers design scanning or design questions.',
+        ]
+      : designMode === "on"
+        ? [
+            '- **Design Director:** `designMode: "on"` — always pass `designMode: "on"` to `analyze_intent` and `compile_intent`.',
+          ]
+        : [];
+
+  const analyzeStep =
+    designMode === "auto"
+      ? "1. Call `analyze_intent` on the `scopelock` MCP server with `rawPrompt` and `repoPath`."
+      : `1. Call \`analyze_intent\` on the \`scopelock\` MCP server with \`rawPrompt\`, \`repoPath\`, and \`designMode: "${designMode}"\`.`;
+
+  const compileStep =
+    designMode === "auto"
+      ? `3. Call \`compile_intent\` on the \`scopelock\` MCP server to generate an IntentContract (\`${CONTRACT_FILENAME}\`) before coding.`
+      : `3. Call \`compile_intent\` on the \`scopelock\` MCP server with \`designMode: "${designMode}"\` to generate an IntentContract (\`${CONTRACT_FILENAME}\`) before coding.`;
+
+  return [
+    SCOPELOCK_START_MARKER,
+    "## ScopeLock Workflow",
+    "",
+    "Before writing code for ambiguous or non-trivial requests, run the `scopelock` MCP workflow:",
+    ...modeDirective,
+    analyzeStep,
+    "2. Resolve any returned clarifying questions with the user (or use smart defaults when instructed).",
+    compileStep,
+    "4. Stay strictly within the contract's `Allowed Files`, `Locked Files`, `Decisions`, and `Acceptance Criteria`.",
+    SCOPELOCK_END_MARKER,
+  ].join("\n");
+}
 
 interface CliArgs {
   command: CliCommand;
@@ -51,6 +75,7 @@ interface CliArgs {
   repoPath: string;
   target: IdeTarget;
   targetProvided: boolean;
+  designMode: DesignMode;
   help: boolean;
   json: boolean;
 }
@@ -70,6 +95,9 @@ function parseArgs(argv: string[]): CliArgs {
   let repoPath = process.cwd();
   let target: IdeTarget = "gemini";
   let targetProvided = false;
+  let designMode: DesignMode = "auto";
+  let hasDesignFlag = false;
+  let hasNoDesignFlag = false;
   let help = false;
   let json = false;
   const promptParts: string[] = [];
@@ -82,6 +110,16 @@ function parseArgs(argv: string[]): CliArgs {
     }
     if (arg === "--json") {
       json = true;
+      continue;
+    }
+    if (arg === "--design") {
+      hasDesignFlag = true;
+      designMode = "on";
+      continue;
+    }
+    if (arg === "--no-design") {
+      hasNoDesignFlag = true;
+      designMode = "off";
       continue;
     }
     if (arg === "--repo" || arg === "-r") {
@@ -127,11 +165,17 @@ function parseArgs(argv: string[]): CliArgs {
     promptParts.push(arg);
   }
 
+  if (hasDesignFlag && hasNoDesignFlag) {
+    throw new Error("Cannot combine --design and --no-design.");
+  }
   if (command !== "analyze" && promptParts.length > 0) {
     throw new Error(`Unexpected argument(s) for "${command}": ${promptParts.join(" ")}`);
   }
   if (command === "analyze" && targetProvided) {
     throw new Error('--target is only supported with the "init" and "remove" commands.');
+  }
+  if (command === "remove" && (hasDesignFlag || hasNoDesignFlag)) {
+    throw new Error('--design and --no-design are only supported with the main command and "init".');
   }
 
   return {
@@ -140,6 +184,7 @@ function parseArgs(argv: string[]): CliArgs {
     repoPath: path.resolve(repoPath),
     target,
     targetProvided,
+    designMode,
     help,
     json,
   };
@@ -149,8 +194,8 @@ function printUsage(): void {
   console.log(
     [
       "Usage:",
-      '  scopelock [--repo <path>] [--json] "<prompt>"',
-      "  scopelock init [--repo <path>] [--target <gemini|claude|codex|agents|all>]",
+      '  scopelock [--repo <path>] [--design | --no-design] [--json] "<prompt>"',
+      "  scopelock init [--repo <path>] [--target <gemini|claude|codex|agents|all>] [--design | --no-design]",
       "  scopelock remove [--repo <path>] [--target <gemini|claude|codex|agents|all>]",
       "",
       "Commands:",
@@ -160,12 +205,16 @@ function printUsage(): void {
       "Options:",
       "  -r, --repo <path>     Target repository path (defaults to current directory)",
       "  -t, --target <name>   IDE target for init/remove: gemini, claude, codex, agents, all (default: gemini)",
+      "      --design          Force Design Director mode on (scan design DNA, ask design questions, emit craft spec)",
+      "      --no-design       Disable Design Director mode (or mark designMode: \"off\" in init workflow block)",
       "      --json            Output JSON (non-interactive)",
       "  -h, --help            Show this help message",
       "",
       "Examples:",
       '  scopelock "add dark mode"',
+      '  scopelock --design "build a billing settings screen"',
       "  scopelock init --target all",
+      "  scopelock init --target claude --no-design",
       "  scopelock remove --target claude",
     ].join("\n"),
   );
@@ -271,9 +320,11 @@ function findMarkerSpan(content: string, filePath: string): { start: number; end
   };
 }
 
-function upsertScopelockBlock(filePath: string): "created" | "updated" {
+function upsertScopelockBlock(filePath: string, designMode: DesignMode): "created" | "updated" {
+  const workflowBlock = buildWorkflowBlock(designMode);
+
   if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, `${SCOPELOCK_WORKFLOW_BLOCK}\n`, "utf8");
+    fs.writeFileSync(filePath, `${workflowBlock}\n`, "utf8");
     return "created";
   }
 
@@ -281,15 +332,15 @@ function upsertScopelockBlock(filePath: string): "created" | "updated" {
   const span = findMarkerSpan(existing, filePath);
 
   if (span) {
-    const replaced = `${existing.slice(0, span.start)}${SCOPELOCK_WORKFLOW_BLOCK}${existing.slice(span.end)}`;
+    const replaced = `${existing.slice(0, span.start)}${workflowBlock}${existing.slice(span.end)}`;
     fs.writeFileSync(filePath, replaced.endsWith("\n") ? replaced : `${replaced}\n`, "utf8");
     return "updated";
   }
 
   const nextContent =
     existing.trim().length === 0
-      ? `${SCOPELOCK_WORKFLOW_BLOCK}\n`
-      : `${existing.trimEnd()}\n\n${SCOPELOCK_WORKFLOW_BLOCK}\n`;
+      ? `${workflowBlock}\n`
+      : `${existing.trimEnd()}\n\n${workflowBlock}\n`;
   fs.writeFileSync(filePath, nextContent, "utf8");
   return "updated";
 }
@@ -319,16 +370,23 @@ function removeScopelockBlock(filePath: string): "not_found" | "no_block" | "upd
   return "updated";
 }
 
-function runInitCommand(repoPath: string, target: IdeTarget, json: boolean): void {
+function runInitCommand(
+  repoPath: string,
+  target: IdeTarget,
+  designMode: DesignMode,
+  json: boolean,
+): void {
   assertValidRepoDir(repoPath);
   const files = TARGET_FILE_MAP[target].map((fileName) => path.join(repoPath, fileName));
   const results = files.map((file) => ({
     file,
-    status: upsertScopelockBlock(file),
+    status: upsertScopelockBlock(file, designMode),
   }));
 
   if (json) {
-    console.log(JSON.stringify({ command: "init", target, repoPath, results }, null, 2));
+    console.log(
+      JSON.stringify({ command: "init", target, designMode, repoPath, results }, null, 2),
+    );
     return;
   }
 
@@ -336,7 +394,7 @@ function runInitCommand(repoPath: string, target: IdeTarget, json: boolean): voi
   for (const res of results) {
     log.success(`${res.status === "created" ? "Created" : "Updated"} ${res.file}`);
   }
-  outro(`Initialized ScopeLock instructions (target: ${target})`);
+  outro(`Initialized ScopeLock instructions (target: ${target}, designMode: ${designMode})`);
 }
 
 function runRemoveCommand(repoPath: string, target: IdeTarget, json: boolean): void {
@@ -412,6 +470,7 @@ async function runInteractiveMode(parsed: CliArgs): Promise<void> {
   const input: IntentInput = {
     rawPrompt,
     repoPath: parsed.repoPath,
+    designMode: parsed.designMode,
   };
 
   const s = spinner();
@@ -497,7 +556,7 @@ async function main(): Promise<void> {
   }
 
   if (parsed.command === "init") {
-    runInitCommand(parsed.repoPath, parsed.target, parsed.json);
+    runInitCommand(parsed.repoPath, parsed.target, parsed.designMode, parsed.json);
     return;
   }
 
@@ -515,6 +574,7 @@ async function main(): Promise<void> {
     await runJsonMode({
       rawPrompt: parsed.rawPrompt,
       repoPath: parsed.repoPath,
+      designMode: parsed.designMode,
     });
     return;
   }

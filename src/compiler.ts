@@ -1,12 +1,18 @@
 import { ThinkingLevel } from "@google/genai";
 import { z } from "zod";
 import {
+  formatDesignDnaSection,
+  resolveDesignContext,
+  type DesignDna,
+} from "./design.js";
+import {
   buildGenerateContents,
   formatIntentContext,
   generateWithFallback,
   parseStructuredResponse,
 } from "./gemini.js";
 import {
+  DesignSpecSchema,
   IntentContractSchema,
   IntentDecisionSchema,
   IntentInputSchema,
@@ -27,6 +33,40 @@ Rules:
 5. decisions: Include every resolved decision cleanly so the agent treats them as settled constraints.
 6. acceptanceCriteria: Provide concrete, testable, verifiable criteria (2-6 items) covering functionality, edge cases, and verification commands where relevant.`;
 
+const StandardIntentContractSchema = IntentContractSchema.omit({
+  designSpec: true,
+});
+
+const DesignIntentContractSchema = IntentContractSchema.extend({
+  designSpec: DesignSpecSchema,
+});
+
+function buildCompilerInstruction(dna?: DesignDna): string {
+  if (!dna) {
+    return COMPILER_SYSTEM_INSTRUCTION;
+  }
+
+  const stateDirective =
+    dna.designState === "greenfield"
+      ? `- designSpec.designState MUST be "greenfield".
+- designSpec.executionGuidance MUST specify an explicit 2-Step Build Order:
+  (1) Create/update the semantic token definitions (--bg-canvas, --bg-surface, --border-subtle, --text-primary, --text-muted, --accent-primary, and font tokens) in the global stylesheet / Tailwind config first (ensure that file is in scope.allowedFiles).
+  (2) Build the requested UI using only those defined tokens — no arbitrary inline hex colors.
+- Also reflect this 2-step token-first build order in acceptanceCriteria.`
+      : `- designSpec.designState MUST be "existing".
+- designSpec.executionGuidance MUST instruct the coding agent to strictly reuse the detected repository tokens and existing UI primitives (list the detected tokens/primitives) without introducing arbitrary inline hex colors or duplicate utility components.`;
+
+  return `${COMPILER_SYSTEM_INSTRUCTION}
+
+Design Director Spec Rules (Design DNA: ${dna.designState}):
+7. Populate designSpec with concrete, opinionated, implementation-ready craft guidance aligned with the user's decisions and repo Design DNA:
+- designSpec.typographyAndHierarchy: Specify font pairing, clear size/weight contrast, sentence-case headings, and explicitly forbid uppercase letter-spaced eyebrow kickers.
+- designSpec.colorAndSurfaceArchitecture: Define semantic roles (--bg-canvas, --bg-surface, --border-subtle, --text-primary, --text-muted, --accent-primary) with one intentional accent color reserved for primary actions, and forbid unrequested gradients or glow effects.
+- designSpec.layoutAndNegativeSpace: Specify intentional spacing rhythm, alignment, and hairline dividers instead of wrapping everything in rounded-2xl shadow-lg cards or generic centered 3-column grids.
+- designSpec.microCraftAndStates: Require realistic domain-specific copy (no generic filler like Lorem ipsum or Acme Corp), subtle hover/focus states, and intentional empty, loading, and error states.
+${stateDirective}`;
+}
+
 /**
  * Formats a validated IntentContract into a clean, copy-paste-ready Markdown block.
  */
@@ -41,7 +81,7 @@ export function formatIntentContractMarkdown(contract: IntentContract): string {
 
   const criteriaLines = contract.acceptanceCriteria.map((criterion) => `- [ ] ${criterion}`);
 
-  return [
+  const sections: string[] = [
     "# Intent Contract",
     "",
     "## Goal",
@@ -58,8 +98,29 @@ export function formatIntentContractMarkdown(contract: IntentContract): string {
     "",
     "## Acceptance Criteria",
     ...criteriaLines,
-    "",
-  ].join("\n");
+  ];
+
+  if (contract.designSpec) {
+    const spec = contract.designSpec;
+    const guidanceLabel =
+      spec.designState === "greenfield"
+        ? "2-Step Build Order (Greenfield)"
+        : "Token & Primitive Reuse (Existing Design System)";
+
+    sections.push(
+      "",
+      "## Design System & Craft Spec",
+      `- **Design State:** \`${spec.designState}\``,
+      `- **Typography & Hierarchy:** ${spec.typographyAndHierarchy}`,
+      `- **Color & Surface Architecture:** ${spec.colorAndSurfaceArchitecture}`,
+      `- **Layout & Negative Space:** ${spec.layoutAndNegativeSpace}`,
+      `- **Micro-Craft & States:** ${spec.microCraftAndStates}`,
+      `- **${guidanceLabel}:** ${spec.executionGuidance}`,
+    );
+  }
+
+  sections.push("");
+  return sections.join("\n");
 }
 
 /**
@@ -73,6 +134,11 @@ export async function compileIntent(
 ): Promise<{ contract: IntentContract; markdown: string }> {
   const validatedInput = IntentInputSchema.parse(input);
   const validatedDecisions = z.array(IntentDecisionSchema).parse(decisions);
+  const designCtx = resolveDesignContext(validatedInput);
+
+  const effectiveRepoContext = designCtx.active
+    ? `${repoContext}\n\n${formatDesignDnaSection(designCtx.dna)}`
+    : repoContext;
 
   const decisionsBlock =
     validatedDecisions.length > 0
@@ -82,23 +148,27 @@ export async function compileIntent(
       : "None (prompt was unambiguous).";
 
   const userPrompt = [
-    formatIntentContext(validatedInput, repoContext),
+    formatIntentContext(validatedInput, effectiveRepoContext),
     "",
     "### Clarifying Decisions",
     decisionsBlock,
   ].join("\n");
 
+  const contractSchema = designCtx.active
+    ? DesignIntentContractSchema
+    : StandardIntentContractSchema;
+
   const response = await generateWithFallback({
     contents: buildGenerateContents(userPrompt, validatedInput.visual?.screenshotBase64),
     config: {
-      systemInstruction: COMPILER_SYSTEM_INSTRUCTION,
+      systemInstruction: buildCompilerInstruction(designCtx.active ? designCtx.dna : undefined),
       responseMimeType: "application/json",
-      responseSchema: z.toJSONSchema(IntentContractSchema),
+      responseSchema: z.toJSONSchema(contractSchema),
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
     },
   });
 
-  const contract = parseStructuredResponse(response.text, IntentContractSchema);
+  const contract: IntentContract = parseStructuredResponse(response.text, contractSchema);
 
   return {
     contract,

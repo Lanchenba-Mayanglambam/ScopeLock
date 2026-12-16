@@ -43,14 +43,20 @@ function createServer(): McpServer {
     {
       title: "Analyze Intent",
       description:
-        "Grounds a developer's messy prompt in the local repository and returns inferred context plus a dynamic set of fast multiple-choice clarifying questions (0 to 8) with smart defaults.",
+        'Grounds a developer\'s messy prompt in the local repository and returns inferred context plus a dynamic set of fast multiple-choice clarifying questions (0 to 8) with smart defaults. Supports designMode ("auto" | "on" | "off", default "auto") to enable or bypass Design Director mode.',
       inputSchema: AnalyzeIntentInputSchema,
       outputSchema: ClarificationResponseSchema,
     },
     async (args) => {
       try {
         const repoContext = groundRepo(args.repoPath);
-        const analysis = await analyzeIntent(args, repoContext);
+        const analysis = await analyzeIntent(
+          {
+            ...args,
+            designMode: args.designMode ?? "auto",
+          },
+          repoContext,
+        );
         return {
           content: [
             {
@@ -71,7 +77,7 @@ function createServer(): McpServer {
     {
       title: "Compile IntentContract",
       description:
-        `Compiles the original prompt, local repository context, and user-chosen clarifying decisions into a strict, machine-readable IntentContract Markdown block (written to ${CONTRACT_FILENAME} by the CLI).`,
+        `Compiles the original prompt, local repository context, and user-chosen clarifying decisions into a strict, machine-readable IntentContract Markdown block (written to ${CONTRACT_FILENAME} by the CLI). Supports designMode ("auto" | "on" | "off", default "auto").`,
       inputSchema: CompileIntentInputSchema,
     },
     async (args) => {
@@ -83,6 +89,7 @@ function createServer(): McpServer {
             repoPath: args.repoPath,
             activeFiles: args.activeFiles,
             visual: args.visual,
+            designMode: args.designMode ?? "auto",
           },
           repoContext,
           args.decisions,

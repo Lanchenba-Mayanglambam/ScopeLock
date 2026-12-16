@@ -1,6 +1,12 @@
 import { ThinkingLevel } from "@google/genai";
 import { z } from "zod";
 import {
+  formatDesignContextNote,
+  formatDesignDnaSection,
+  resolveDesignContext,
+  type DesignDna,
+} from "./design.js";
+import {
   buildGenerateContents,
   formatIntentContext,
   generateWithFallback,
@@ -41,6 +47,50 @@ function normalizeQuestionDefault(question: ClarificationQuestion): Clarificatio
   };
 }
 
+function buildClarifierInstruction(dna?: DesignDna): string {
+  if (!dna) {
+    return CLARIFIER_SYSTEM_INSTRUCTION;
+  }
+
+  const designDirectorRules =
+    dna.designState === "greenfield"
+      ? `
+
+Design Director Mode (Active — designState: "greenfield"):
+- The repository has no custom design system yet (or only starter boilerplate).
+- Mention designState ("greenfield") and any inspected styling/font findings in inferredContext.
+- Within the 0–8 total question budget, ask 3–4 concise, opinionated design foundation questions with smart defaults covering:
+  1. Aesthetic archetype (e.g., "Precision Utility", "Warm Editorial Minimal", "Bold Tactile").
+  2. Theme mode ("Light", "Dark", or "System").
+  3. Primary accent direction (e.g., specific restrained accent hue/role).
+  4. Layout composition (e.g., "Sidebar workspace", "Asymmetric split", "Single-column editorial flow").
+- Add functional/architectural questions only if genuine ambiguity remains, never exceeding 8 total questions.`
+      : `
+
+Design Director Mode (Active — designState: "existing"):
+- The repository already has custom design tokens and/or UI primitives (see Design DNA in context).
+- Explicitly include designState ("existing") and the detected tokens/UI primitive folders in inferredContext.
+- SKIP foundation questions (do NOT ask about aesthetic archetype, theme mode, or inventing a new primary accent). Anchor directly to the existing tokens.
+- Ask 0–2 targeted UI questions ONLY if layout or information density is genuinely ambiguous (plus functional questions only if needed), staying strictly within 0–8 total questions.`;
+
+  return `${CLARIFIER_SYSTEM_INSTRUCTION}${designDirectorRules}`;
+}
+
+function ensureDesignContextInInferred(inferredContext: string, dna?: DesignDna): string {
+  if (!dna) {
+    return inferredContext;
+  }
+  const note = formatDesignContextNote(dna);
+  const hasState = inferredContext.toLowerCase().includes(dna.designState);
+  const firstToken = dna.cssVariables[0]?.split(":")[0] ?? dna.tailwindTokens[0];
+  const hasToken = !firstToken || inferredContext.includes(firstToken);
+
+  if (hasState && hasToken) {
+    return inferredContext;
+  }
+  return `${inferredContext.trim()} ${note}`;
+}
+
 /**
  * Analyzes an ambiguous developer prompt against local repository context
  * and returns a dynamic number of multiple-choice clarifying questions (0 to 8)
@@ -51,12 +101,17 @@ export async function analyzeIntent(
   repoContext: string,
 ): Promise<ClarificationResponse> {
   const validatedInput = IntentInputSchema.parse(input);
-  const userPrompt = formatIntentContext(validatedInput, repoContext);
+  const designCtx = resolveDesignContext(validatedInput);
+  const effectiveRepoContext = designCtx.active
+    ? `${repoContext}\n\n${formatDesignDnaSection(designCtx.dna)}`
+    : repoContext;
+  const userPrompt = formatIntentContext(validatedInput, effectiveRepoContext);
+  const systemInstruction = buildClarifierInstruction(designCtx.active ? designCtx.dna : undefined);
 
   const response = await generateWithFallback({
     contents: buildGenerateContents(userPrompt, validatedInput.visual?.screenshotBase64),
     config: {
-      systemInstruction: CLARIFIER_SYSTEM_INSTRUCTION,
+      systemInstruction,
       responseMimeType: "application/json",
       responseSchema: z.toJSONSchema(ClarificationResponseSchema),
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -64,18 +119,22 @@ export async function analyzeIntent(
   });
 
   const rawResult = parseStructuredResponse(response.text, ClarificationResponseSchema);
+  const inferredContext = ensureDesignContextInInferred(
+    rawResult.inferredContext,
+    designCtx.active ? designCtx.dna : undefined,
+  );
 
   if (!rawResult.needsClarification || rawResult.questions.length === 0) {
     return {
       needsClarification: false,
-      inferredContext: rawResult.inferredContext,
+      inferredContext,
       questions: [],
     };
   }
 
   return {
     needsClarification: true,
-    inferredContext: rawResult.inferredContext,
+    inferredContext,
     questions: rawResult.questions.slice(0, 8).map(normalizeQuestionDefault),
   };
 }

@@ -2,6 +2,9 @@ import { z } from "zod";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen" as const;
 
+export const DesignModeSchema = z.enum(["auto", "on", "off"]);
+export const DesignStateSchema = z.enum(["existing", "greenfield"]);
+
 export const VisualContextSchema = z.object({
   domSelector: z.string().min(1).describe("CSS or DOM selector for the targeted UI element."),
   componentFile: z.string().min(1).optional().describe("Path to the backing UI component file, if known."),
@@ -24,6 +27,9 @@ export const IntentInputSchema = z.object({
     .optional()
     .describe("Optional list of currently open or active file paths."),
   visual: VisualContextSchema.optional().describe("Optional v2 visual context hook for UI tasks."),
+  designMode: DesignModeSchema.optional().describe(
+    'Controls Design Director mode: "auto" (default), "on", or "off".',
+  ),
 });
 
 export const ClarificationQuestionSchema = z.object({
@@ -71,6 +77,42 @@ export const IntentScopeSchema = z.object({
     .describe("Repo-relative file or directory paths the coding agent should avoid modifying."),
 });
 
+export const DesignSpecSchema = z.object({
+  designState: DesignStateSchema.describe(
+    'Whether the repository has an "existing" design system or is "greenfield".',
+  ),
+  typographyAndHierarchy: z
+    .string()
+    .min(1)
+    .describe(
+      "Font pairing, clear size/weight contrast, sentence-case headings, and avoiding uppercase letter-spaced eyebrow kickers.",
+    ),
+  colorAndSurfaceArchitecture: z
+    .string()
+    .min(1)
+    .describe(
+      "Semantic roles (--bg-canvas, --bg-surface, --border-subtle, --text-primary, --text-muted, --accent-primary) with one intentional accent for primary actions and no unrequested gradients or glows.",
+    ),
+  layoutAndNegativeSpace: z
+    .string()
+    .min(1)
+    .describe(
+      "Intentional spacing rhythm, alignment, and hairline dividers instead of generic rounded-2xl shadow-lg card wrappers or centered 3-column grids.",
+    ),
+  microCraftAndStates: z
+    .string()
+    .min(1)
+    .describe(
+      "Realistic domain-specific copy, subtle hover/focus states, and intentional empty, loading, and error states.",
+    ),
+  executionGuidance: z
+    .string()
+    .min(1)
+    .describe(
+      "For greenfield: explicit 2-step build order (define semantic tokens first, then build UI using only those tokens). For existing: strict reuse of detected tokens and UI primitives without arbitrary inline hex colors.",
+    ),
+});
+
 export const IntentContractSchema = z.object({
   summary: z.string().min(1).describe("Concise goal statement describing what to build or change."),
   scope: IntentScopeSchema,
@@ -81,8 +123,14 @@ export const IntentContractSchema = z.object({
     .array(z.string().min(1))
     .min(1)
     .describe("Concrete, verifiable acceptance criteria for completion."),
+  designSpec: DesignSpecSchema.optional().describe(
+    "Design Director specification included only when Design Director mode is active.",
+  ),
 });
 
+export type DesignMode = z.infer<typeof DesignModeSchema>;
+export type DesignState = z.infer<typeof DesignStateSchema>;
+export type DesignSpec = z.infer<typeof DesignSpecSchema>;
 export type VisualContext = z.infer<typeof VisualContextSchema>;
 export type IntentInput = z.infer<typeof IntentInputSchema>;
 export type ClarificationQuestion = z.infer<typeof ClarificationQuestionSchema>;
